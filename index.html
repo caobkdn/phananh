@@ -174,8 +174,8 @@
         <label class="l" for="tenCD">Họ tên <span class="opt">(không bắt buộc)</span></label>
         <input type="text" id="tenCD" autocomplete="name" maxlength="60">
         <label class="l" for="sdtCD">Số điện thoại</label>
-        <input type="tel" id="sdtCD" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="Để BQL liên hệ khi cần">
-        <label class="ck"><input type="checkbox" id="khongGoi"><span>Tôi không muốn BQL gọi lại<br><span class="opt">BQL vẫn biết căn hộ để xử lý</span></span></label>
+        <input type="tel" id="sdtCD" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="Để BQLTN liên hệ khi cần">
+        <label class="ck"><input type="checkbox" id="khongGoi"><span>Tôi không muốn BQLTN gọi lại<br><span class="opt">BQLTN vẫn biết căn hộ để xử lý</span></span></label>
       </div>
 
       <div id="boxKH" class="hide">
@@ -197,8 +197,8 @@
       </div>
 
       <label class="l" for="nd">Mô tả</label>
-      <div class="guide" id="ndGuide">Sự việc gì? Ở đâu? Từ khi nào? Anh/chị mong BQL làm gì?</div>
-      <textarea id="nd" maxlength="2000" placeholder="Ví dụ: Đèn hành lang tầng 7, đoạn trước căn 705, không sáng từ tối 01/12. Mong BQL thay giúp."></textarea>
+      <div class="guide" id="ndGuide">Sự việc gì? Ở đâu? Từ khi nào? Anh/chị mong BQLTN làm gì?</div>
+      <textarea id="nd" maxlength="2000" placeholder="Ví dụ: Đèn hành lang tầng 7, đoạn trước căn 705, không sáng từ tối 01/12. Mong BQLTN thay giúp."></textarea>
       <div class="hint" id="ndCount">0/2000</div>
 
       <label class="l">Ảnh <span class="opt">(không bắt buộc, tối đa 3)</span></label>
@@ -292,7 +292,7 @@ function init(){
   $('the').addEventListener('input', hen);
   $('the').addEventListener('blur', ()=>kiemThe(true));
   $('chuaThe').onchange = ()=>{ $('theBox').classList.toggle('hide', $('chuaThe').checked); };
-  $('khongGoi').onchange = ()=>{ $('sdtCD').placeholder = $('khongGoi').checked ? 'Không bắt buộc' : 'Để BQL liên hệ khi cần'; };
+  $('khongGoi').onchange = ()=>{ $('sdtCD').placeholder = $('khongGoi').checked ? 'Không bắt buộc' : 'Để BQLTN liên hệ khi cần'; };
   $('nd').addEventListener('input', ()=>{ $('ndCount').textContent = $('nd').value.length + '/2000'; });
   $('file').onchange = themAnh;
   $('maTra').addEventListener('keydown', e=>{ if(e.key==='Enter') traCuu(); });
@@ -346,9 +346,9 @@ function setDm(i){
   document.querySelectorAll('#dmGrid button').forEach(b=>b.classList.toggle('on-sel', +b.dataset.i===i));
   $('mdBox').classList.toggle('hide', !!d.khen);
   $('ndGuide').textContent = d.khen ? 'Anh/chị muốn khen ai (tên hoặc bộ phận), vì việc gì, lúc nào?'
-                                    : 'Sự việc gì? Ở đâu? Từ khi nào? Anh/chị mong BQL làm gì?';
+                                    : 'Sự việc gì? Ở đâu? Từ khi nào? Anh/chị mong BQLTN làm gì?';
   $('nd').placeholder = d.khen ? 'Ví dụ: Anh bảo vệ ca tối 01/12 đã giúp tôi chuyển đồ lên tầng 9 rất nhiệt tình.'
-                               : 'Ví dụ: Đèn hành lang tầng 7, đoạn trước căn 705, không sáng từ tối 01/12. Mong BQL thay giúp.';
+                               : 'Ví dụ: Đèn hành lang tầng 7, đoạn trước căn 705, không sáng từ tối 01/12. Mong BQLTN thay giúp.';
 }
 function setMd(i){
   S.md = BOOT.mucDo[i].ten;
@@ -397,7 +397,7 @@ function gui(){
   if (!S.toa) m = 'Vui lòng chọn tòa.';
   else if (!S.loai) m = 'Vui lòng chọn: Cư dân hay Khách.';
   else if (cd && !canDung()) m = 'Vui lòng nhập đúng số căn hộ (ví dụ 1005, 12A03).';
-  else if (cd && !$('khongGoi').checked && !sdt) m = 'Vui lòng để lại số điện thoại, hoặc chọn "Không muốn BQL gọi lại".';
+  else if (cd && !$('khongGoi').checked && !sdt) m = 'Vui lòng để lại số điện thoại, hoặc chọn "Không muốn BQLTN gọi lại".';
   else if (!d) m = 'Vui lòng chọn danh mục.';
   else if (!d.khen && !S.md) m = 'Vui lòng chọn mức độ.';
   else if (nd.length < 10) m = 'Vui lòng mô tả rõ hơn (ít nhất 10 ký tự).';
@@ -457,7 +457,7 @@ function traCuu(){
         <span>Gửi lúc</span><b>${esc(r.tg)}</b>
         ${r.ht ? `<span>Hoàn thành</span><b>${esc(r.ht)}</b>` : `<span>Hạn xử lý</span><b>${esc(r.han)}</b>`}
       </div>
-      ${r.ph ? `<div class="reply"><b>Phản hồi của BQL:</b>\n${esc(r.ph)}</div>` : `<div class="hint" style="margin-top:8px">BQL chưa cập nhật phản hồi.</div>`}
+      ${r.ph ? `<div class="reply"><b>Phản hồi của BQLTN:</b>\n${esc(r.ph)}</div>` : `<div class="hint" style="margin-top:8px">BQLTN chưa cập nhật phản hồi.</div>`}
       ${r.sao ? `<div class="hint" style="margin-top:10px;text-align:center">Anh/chị đã đánh giá ${'★'.repeat(r.sao)}${'☆'.repeat(5-r.sao)}. Cảm ơn!</div>` : ''}
       ${r.coTheDanhGia ? `<div style="margin-top:14px;border-top:1px solid #eee;padding-top:12px">
         <div style="text-align:center;font-weight:600">Anh/chị hài lòng với cách xử lý?</div>
