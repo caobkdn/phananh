@@ -108,12 +108,28 @@ function ai(khoa) {
   khoa = String(khoa || '');
   if (khoa.length < 20) throw new Error('Link không đúng hoặc đã đổi. Vui lòng xin lại link.');
   if (khoa[0] === 'p') return { vai: 'cd', tk: khoa };
+  if (khoa[0] === 'b' && khoa.indexOf('-') > 0) return docKhoaBuoi(khoa);
   const l = lienKet().find(x => x.khoa === khoa);
   if (!l) throw new Error('Link không đúng hoặc đã đổi. Vui lòng xin lại link.');
   return l;
 }
+/** Link riêng một buổi sửa của một nhà thầu: có chữ ký nên không đoán được, hết hạn sau 3 ngày. Thợ chỉ thấy các căn của buổi đó. */
+const KHUNG = CA.concat(GIO);
+function khoaBuoi(nt, h) {
+  const pr = PropertiesService.getScriptProperties();
+  let b = pr.getProperty('KHOA_BUOI'); if (!b) { b = khoaMoi(); pr.setProperty('KHOA_BUOI', b); }
+  const d = 'b' + nt + '-' + h.d.replace(/-/g, '') + '-' + KHUNG.indexOf(h.g);
+  return d + '-' + Utilities.computeHmacSha256Signature(d, b).map(x => ('0' + (x & 255).toString(16)).slice(-2)).join('').slice(0, 32);
+}
+function docKhoaBuoi(khoa) {
+  const m = /^b(\d+)-(\d{4})(\d\d)(\d\d)-(\d+)-[0-9a-f]{32}$/.exec(khoa), h = m && { d: m[2] + '-' + m[3] + '-' + m[4], g: KHUNG[Number(m[5])] };
+  if (!m || !h.g || khoaBuoi(Number(m[1]), h) !== khoa) throw new Error('Link không đúng hoặc đã đổi. Vui lòng xin lại link.');
+  if (h.d < iso(Date.now() - 3 * NGAY)) throw new Error('Link của buổi này đã hết hạn. Vui lòng xin CSKH link mới.');
+  return { vai: 'th', nt: Number(m[1]), d: h.d, g: h.g };
+}
 const daGiao = k => !!k.giao && !k.tu_kt && ['moi', 'kt', 'tc', 'tuchoi'].indexOf(k.st) < 0;
 function thay(a, k) {
+  if (a.vai === 'th') return k.nt === a.nt && daGiao(k) && !!k.hen && k.hen.d === a.d && k.hen.g === a.g && ['chot', 'xong', 'vattu', 'nguyennhan', 'vuong'].indexOf(k.st) >= 0;
   return a.vai === 'cs' || a.vai === 'cd' && k.tk === a.tk || a.vai === 'nt' && k.nt === a.nt && daGiao(k) || a.vai === 'kt' && (['kt', 'chuyen', 'vuong'].indexOf(k.st) >= 0 || k.st === 'chot' && k.hen.d <= homNay());
 }
 /** Phần dữ liệu của phiếu mà bên này được xem. */
@@ -125,12 +141,14 @@ function phan(a, k, ds) {
   if (a.vai === 'kt') { delete o.ten; delete o.sdt; o.log = k.log.filter(l => l[1] !== 'Cư dân' || !/[0-9]{8}/.test(l[2])); }
   if (a.vai === 'cd') {
     o.log = k.log.filter(l => !l[3]);
-    ['note', 'gap', 'cham', 'vt', 'giao', 'mang', 'kh', 'quay', 'nhac', 'goilai', 'ho'].forEach(x => delete o[x]);
+    ['note', 'gap', 'cham', 'vt', 'giao', 'mang', 'kh', 'quay', 'nhac', 'goilai', 'ho', 'gv'].forEach(x => delete o[x]);
     if (['moi', 'kt', 'tc', 'tuchoi', 'vuong'].indexOf(k.st) >= 0) delete o.kt;
     if (k.st === 'vuong') delete o.doi;
   }
   if (a.vai !== 'cs' && a.vai !== 'cd' && k.dg) o.dg = { s: k.dg.s, c: k.dg.c };   // lời góp ý chỉ CSKH đọc
-  if (a.vai === 'nt') { delete o.vt; delete o.goilai; }
+  if (a.vai === 'nt' || a.vai === 'th') { delete o.vt; delete o.goilai; }
+  if (a.vai === 'th') ['dg', 'kh', 'nhac', 'note'].forEach(x => delete o[x]);
+  if ((a.vai === 'cs' || a.vai === 'nt') && k.st === 'chot') o.kb = khoaBuoi(k.nt, k.hen);
   return o;
 }
 
@@ -213,7 +231,8 @@ function goi(a, ds) {
     ds: ds.filter(k => thay(a, k) && (XONG.indexOf(k.st) < 0 || a.vai === 'cd' || a.vai === 'cs' || (k.ngayxong || k.tu) > han)).map(k => phan(a, k, ds)) };
   if (a.vai === 'cd' && !o.ds.length) throw new Error('Không tìm thấy phiếu của link này.');
   if (a.vai === 'nt') { o.toi = a.nt; o.buoi = a.buoi; o.dm = a.dm; }
-  if (a.vai === 'cs') o.dms = nhaThau().map(n => n.dm);
+  if (a.vai === 'cs') { o.dms = nhaThau().map(n => n.dm); o.buois = nhaThau().map(n => n.buoi); }
+  if (a.vai === 'th') { o.toi = a.nt; o.buoiTho = { d: a.d, g: a.g }; }
   return o;
 }
 
@@ -225,7 +244,7 @@ function lam(khoa, viec, ma, x, v) {
   const blob = x.anh ? giaiAnh(x.anh) : null;
   return khoaGhi(() => {
     const ds = docHet();
-    if (['buoi', 'dot', 'nhanbuoi', 'daumoi'].indexOf(viec) >= 0) { H[viec](a, x, ds); return goi(ai(khoa), ds); }
+    if (['buoi', 'dot', 'nhanbuoi', 'daumoi', 'giaoviec', 'zalo'].indexOf(viec) >= 0) { H[viec](a, x, ds); return goi(ai(khoa), ds); }
     const k = ds.find(z => z.ma === ma);
     if (!k || !thay(a, k)) throw new Error('Phiếu này không còn ở bước của anh/chị. Bấm Tải lại.');
     if (v !== undefined && v !== null && Number(v) !== k.v) throw new Error('Phiếu vừa được người khác cập nhật. Đã tải lại, anh/chị xem rồi bấm lại.');
@@ -250,16 +269,30 @@ function chonBuoi(k, x, ds, ben) {
 /** Ghi một lượt hẹn đúng hay trễ để tính bảng điểm nhà thầu. */
 function chamHen(k) { if (k.hen) k.kh = (k.kh || []).concat([[Date.now(), k.nt, k.den && iso(k.den) <= k.hen.d || homNay() <= k.hen.d ? 1 : 0]]); }
 const gtTho = x => { const t = chu(x.t, 60), s = chuanSdt(x.s); if (!t) throw new Error('Ghi tên thợ sẽ đến.'); if (x.s && !s) throw new Error('Số điện thoại thợ chưa đúng, cần 10 số.'); return { t: t, s: s }; };
-const dangDen = ho => [['chot'], k => { if (k.hen.d !== homNay()) throw new Error('Chỉ bấm Đang đến vào đúng ngày hẹn.'); k.den = Date.now(); ghi(k, 'Nhà thầu', 'Thợ đang đến' + ho); }];
-const vangNha = ho => [['chot'], k => {
-  if (k.hen.d > homNay()) throw new Error('Chưa đến ngày hẹn.');
-  chamHen(k); ghi(k, 'Nhà thầu', 'Thợ đến nhưng cư dân vắng nhà' + ho, 'chuyen');
-  k.doi = 'Thợ đã đến nhưng anh/chị vắng nhà. Mời anh/chị chọn buổi khác.'; k.tin = 0;
-}];
-const baoXong = ho => [['chot'], (k, x, ds, blob) => {
-  const v = can1(x.v); if (!blob) throw new Error('Thêm ảnh sau khi sửa.');
-  chamHen(k); k.kq = v; k.sau = luuAnh(blob, k.ma + '-sau'); ghi(k, 'Nhà thầu', 'Báo xong' + ho + ': ' + v, 'xong'); k.ho = ho ? 1 : 0;
-}];
+const DANG_LAM = ['goi', 'chuyen', 'chot', 'vattu', 'nguyennhan'];
+const LAM_NT = {   // việc của nhà thầu, dùng chung cho nhà thầu, thợ mở link buổi, kỹ thuật bấm hộ và CSKH ghi từ Zalo
+  den: (k, x, ho) => { if (k.hen.d !== homNay()) throw new Error('Chỉ bấm Đang đến vào đúng ngày hẹn.'); k.den = Date.now(); ghi(k, 'Nhà thầu', 'Thợ đang đến' + ho); },
+  vang: (k, x, ho) => {
+    if (k.hen.d > homNay()) throw new Error('Chưa đến ngày hẹn.');
+    chamHen(k); ghi(k, 'Nhà thầu', 'Thợ đến nhưng cư dân vắng nhà' + ho, 'chuyen');
+    k.doi = 'Thợ đã đến nhưng anh/chị vắng nhà. Mời anh/chị chọn buổi khác.'; k.tin = 0;
+  },
+  xong: (k, x, ho, blob) => {
+    const v = can1(x.v); chamHen(k); k.kq = v; k.doi = ''; k.sau = blob ? luuAnh(blob, k.ma + '-sau') : '';
+    ghi(k, 'Nhà thầu', 'Báo xong' + ho + ': ' + v, 'xong'); k.ho = ho ? 1 : 0;
+  },
+  hen: (k, x, ho) => { if (k.st === 'chot' && k.hen.d < homNay()) chamHen(k); k.hen = { d: ngayTu(x.d, homNay()), g: trongDs(x.g, KHUNG) }; k.doi = ''; k.den = 0; k.tho = null; k.gv = 0; ghi(k, 'Nhà thầu', 'Hẹn ' + ngayHen(k.hen) + ho, 'chot'); },
+  bao: (k, x, ho) => {
+    const v = can1(x.v), st = trongDs(x.st, Object.keys(MAX_BAO)), d = ngayTu(x.d, iso(Date.now() + NGAY));
+    if (d > iso(Date.now() + MAX_BAO[st] * NGAY)) throw new Error('Tối đa ' + MAX_BAO[st] + ' ngày.');
+    if (k.st === 'chot') chamHen(k);
+    k.quay = 1; k.lui = (k.lui || 0) + 1; k.bao = { d: d, nd: v }; k.doi = v; k.sau = '';
+    ghi(k, 'Nhà thầu', TEN_TT[st] + ho + ': ' + v + ' Báo lại ' + dm(d), k.lui > 1 ? 'vuong' : st);
+  },
+  tiep: (k, x, ho) => { ghi(k, 'Nhà thầu', (k.st === 'vattu' ? 'Đã có vật tư' : 'Đã rõ nguyên nhân') + ho + ', mời chọn buổi', 'chuyen'); k.doi = 'Nhà thầu đã sẵn sàng sửa tiếp.'; k.tin = 0; }
+};
+const TU_BUOC = { den: ['chot'], vang: ['chot'], xong: DANG_LAM, hen: DANG_LAM, bao: DANG_LAM, tiep: ['vattu', 'nguyennhan'] };
+const viecNT = (ten, ho, buoc) => [buoc || TU_BUOC[ten], (k, x, ds, blob) => { if (ten === 'xong' && !blob) throw new Error('Thêm ảnh sau khi sửa.'); LAM_NT[ten](k, x, ho || '', blob); }];
 const HO = ' (kỹ thuật tòa nhà bấm hộ)';
 function chuaDat(k, v, moLai) {
   k.quay = 1;
@@ -300,6 +333,26 @@ const VIEC = {
     datho: [['xong'], k => ghi(k, 'CSKH', 'Ghi nhận cư dân báo đạt qua điện thoại', 'dong')],
     guitin: [['chuyen', 'xong', 'kt', 'chot'], k => { if (k.st === 'xong') return baoXongTin(k, 'CSKH'); if (k.st === 'chuyen') k.tin = 1; ghi(k, 'CSKH', k.st === 'kt' ? 'Báo cư dân lịch kiểm tra' : 'Gửi cư dân tin kèm link'); }],
     nhac: [['goi', 'chot', 'vattu', 'nguyennhan'], (k, x) => { const b = [1, 2, 3, 4].indexOf(Number(x.b)) < 0 ? 1 : Number(x.b); ghi(k, 'CSKH', BAC[b - 1], '', 1); k.nhac = { b: b, t: Date.now() }; }],
+    giaoviec: (a, x, ds) => {
+      const l = ds.filter(k => daGiao(k) && k.nt === Number(x.nt) && (x.d ? k.st === 'chot' && k.hen.d === x.d && k.hen.g === x.g : k.st === 'goi'));
+      if (!l.length) throw new Error('Không còn căn nào trong tin này. Bấm Tải lại.');
+      l.forEach(k => { k.gv = Date.now(); ghi(k, 'CSKH', 'Gửi nhà thầu tin giao việc', '', 1); luu(k, ds); });
+    },
+    /** Ghi kết quả nhà thầu nhắn qua Zalo cho nhiều phiếu. Một phiếu lỗi thì không ghi phiếu nào. */
+    zalo: (a, x, ds) => {
+      const l = (Array.isArray(x.l) ? x.l : []).slice(0, 30);
+      if (!l.length) throw new Error('Chọn ít nhất một phiếu để lưu.');
+      if (l.some((o, i) => l.findIndex(z => z.ma === o.ma) !== i)) throw new Error('Một phiếu chỉ ghi một kết quả.');
+      const viec = l.map(o => {
+        const k = ds.find(z => z.ma === o.ma), ten = trongDs(o.kq, Object.keys(LAM_NT));
+        if (!k || !daGiao(k) || Number(o.v0) !== k.v) throw new Error('Phiếu ' + chu(o.ma, 30) + ' vừa được cập nhật. Bấm Tải lại rồi đọc tin lần nữa.');
+        if (TU_BUOC[ten].indexOf(k.st) < 0) throw new Error('Căn ' + k.can + ': kết quả này không hợp với bước hiện tại của phiếu.');
+        return { k: k, ten: ten, o: o, blob: o.anh ? giaiAnh(o.anh) : null };
+      });
+      viec.forEach(z => { try { LAM_NT[z.ten](z.k, z.o, ' (CSKH ghi từ Zalo)', z.blob); } catch (e) { throw new Error('Căn ' + z.k.can + ': ' + e.message); } });
+      viec.forEach(z => { z.k.cham = (z.k.cham || 0) + 1; luu(z.k, ds); });
+    },
+    themanh: [['xong'], (k, x, ds, blob) => { if (!blob) throw new Error('Chọn ảnh sau khi sửa.'); k.sau = luuAnh(blob, k.ma + '-sau'); ghi(k, 'CSKH', 'Thêm ảnh sau khi sửa'); }],
     dagoi: [['dong'], k => { k.goilai = 0; ghi(k, 'CSKH', 'Đã gọi lại cư dân chấm dưới 3 sao', '', 1); }],
     lienhe: [null, (k, x, ds) => {
       const sdt = chuanSdt(x.sdt); if (!sdt) throw new Error('Số Zalo chưa đúng, cần 10 số.');
@@ -308,7 +361,7 @@ const VIEC = {
     }]
   },
   kt: {
-    vang: vangNha(HO), baoxong: baoXong(HO),
+    vang: viecNT('vang', HO), baoxong: viecNT('xong', HO, ['chot']),
     kq: [['kt'], (k, x, ds, blob) => {
       const v = can1(x.v), o = trongDs(x.o, ['nt', 'tu', 'chung', 'khong']);
       if (o === 'tu' && !blob) throw new Error('Thêm ảnh sau khi sửa.');
@@ -331,24 +384,21 @@ const VIEC = {
       if (!l.length) throw new Error('Buổi này không còn căn nào. Bấm Tải lại.');
       l.forEach(k => { k.tho = tho; ghi(k, 'Nhà thầu', 'Nhận việc, thợ đến: ' + tho.t); luu(k, ds); });
     },
-    den: dangDen(''), vang: vangNha(''),
+    den: viecNT('den'), vang: viecNT('vang'),
     buoi: (a, x) => {
       const b = (Array.isArray(x.b) ? x.b : []).filter(z => /^[0-6]-[0-2]$/.test(z)).slice(0, 21);
       sheet(SH.LK).getRange(a.dong, 5).setValue(txt(b.join(' ') || '-')); CacheService.getScriptCache().remove('lienket');
     },
     henlich: [['goi'], (k, x) => { k.hen = { d: ngayTu(x.d, homNay()), g: trongDs(x.g, GIO) }; k.doi = ''; ghi(k, 'Nhà thầu', 'Gọi điện chốt ' + ngayHen(k.hen), 'chot'); }],
-    bao: [['chot', 'vattu', 'nguyennhan'], (k, x) => {
-      const v = can1(x.v), st = trongDs(x.st, Object.keys(MAX_BAO)), d = ngayTu(x.d, iso(Date.now() + NGAY));
-      if (d > iso(Date.now() + MAX_BAO[st] * NGAY)) throw new Error('Tối đa ' + MAX_BAO[st] + ' ngày.');
-      if (k.st === 'chot') chamHen(k);
-      k.quay = 1; k.lui = (k.lui || 0) + 1; k.bao = { d: d, nd: v }; k.doi = v; k.sau = '';
-      ghi(k, 'Nhà thầu', TEN_TT[st] + ': ' + v + ' Báo lại ' + dm(d), k.lui > 1 ? 'vuong' : st);
-    }],
-    tiep: [['vattu', 'nguyennhan'], k => { ghi(k, 'Nhà thầu', k.st === 'vattu' ? 'Đã có vật tư, mời chọn buổi' : 'Đã rõ nguyên nhân, mời chọn buổi', 'chuyen'); k.doi = 'Nhà thầu đã sẵn sàng sửa tiếp.'; k.tin = 0; }],
-    baoxong: baoXong(''),
+    bao: viecNT('bao', '', ['chot', 'vattu', 'nguyennhan']),
+    tiep: viecNT('tiep'),
+    baoxong: viecNT('xong', '', ['chot']),
     guitin: [['xong'], k => baoXongTin(k, 'Nhà thầu')]
-  }
+  },
+  th: { den: viecNT('den'), vang: viecNT('vang'), baoxong: viecNT('xong', '', ['chot']), bao: viecNT('bao', '', ['chot']) }
 };
+// CSKH làm thay nhà thầu không mở trang: buổi nhận sửa, người liên hệ, tên thợ
+['buoi', 'daumoi', 'nhanbuoi'].forEach(v => { VIEC.cs[v] = (a, x, ds) => { const n = nhaThau()[Number(x.nt)]; if (!n) throw new Error('Chọn nhà thầu.'); VIEC.nt[v](n, x, ds); }; });
 
 function buoiTrong(k, ds) {
   const n = nhaThau()[k.nt], o = [];
@@ -366,7 +416,7 @@ function buoiTrong(k, ds) {
 
 function ghi(k, ben, viec, st, nb) {
   const t = Date.now(); k.log.push([t, ben, viec, nb ? 1 : 0]);
-  if (st) { k.st = st; k.tu = t; if (st === 'xong') k.bt = 0; k.nhac = null; if (st === 'chuyen' || st === 'moi') { k.hen = null; k.tho = null; k.den = 0; k.ho = 0; } k.ngayxong = st === 'dong' || st === 'im' || st === 'tuchoi' ? t : 0; }
+  if (st) { k.st = st; k.tu = t; if (st === 'xong') k.bt = 0; k.nhac = null; if (st === 'chuyen' || st === 'moi') { k.hen = null; k.tho = null; k.den = 0; k.ho = 0; k.gv = 0; } k.ngayxong = st === 'dong' || st === 'im' || st === 'tuchoi' ? t : 0; }
   if (ben === 'CSKH') k.cham = (k.cham || 0) + 1;
   k.moi = (k.moi || []).concat([[t, ben, viec]]);
 }
