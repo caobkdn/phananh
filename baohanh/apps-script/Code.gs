@@ -19,6 +19,7 @@ const LY = ['Đã hết hạn bảo hành', 'Hư hỏng do cư dân tự sửa',
 const RANH = ['Buổi sáng', 'Buổi chiều', 'Sau 17h', 'Cuối tuần', 'Chưa rõ'];
 const CA = ['Sáng 8–11h', 'Chiều 14–17h', 'Tối 17–19h'], GIO = ['8–10h', '10–12h', '12–14h', '14–16h', '16–18h', '18–20h'];
 const MAX_BAO = { vattu: 7, nguyennhan: 3 }, TOI_DA = 4;
+const KHEN = 4;   // số ý chấm nhanh kèm sao: giờ giấc, vệ sinh, thái độ, chất lượng
 const XONG = ['dong', 'im', 'tuchoi', 'xongcu'];
 const TEN_TT = { moi: 'Chờ CSKH tiếp nhận', kt: 'Chờ kỹ thuật kiểm tra', tc: 'Chờ CSKH trả lời', chuyen: 'Chờ cư dân chọn buổi', goi: 'Nhà thầu cần gọi chốt giờ',
   chot: 'Đã chốt lịch', vattu: 'Chờ vật tư', nguyennhan: 'Đang tìm nguyên nhân', xong: 'Chờ cư dân nghiệm thu', dong: 'Hoàn thành', im: 'Đóng do không phản hồi',
@@ -91,13 +92,15 @@ function hangNgay() {
 function lienKet() {
   const c = CacheService.getScriptCache().get('lienket');
   if (c) return JSON.parse(c);
-  const s = sheet(SH.LK), v = s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, 5).getValues() : [], o = [];
+  const s = sheet(SH.LK), v = s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, 6).getValues() : [], o = [];
   let n = 0;
   v.forEach((r, i) => { const vai = { CSKH: 'cs', KT: 'kt', NT: 'nt' }[String(r[0]).trim()]; if (!vai) return;
-    o.push({ vai: vai, ten: String(r[1]), khoa: String(r[2]), nt: vai === 'nt' ? n++ : -1, dong: i + 2, buoi: String(r[4] || '').split(/\s+/).filter(b => /^[0-6]-[0-2]$/.test(b)) }); });
+    o.push({ vai: vai, ten: String(r[1]), khoa: String(r[2]), nt: vai === 'nt' ? n++ : -1, dong: i + 2, dm: docDauMoi(r[5]), buoi: String(r[4] || '').split(/\s+/).filter(b => /^[0-6]-[0-2]$/.test(b)) }); });
   CacheService.getScriptCache().put('lienket', JSON.stringify(o), 300);
   return o;
 }
+/** Ô "Người liên hệ": "Tên, số; Tên, số" (đầu mối; chỉ huy trưởng hoặc người thay thế). */
+function docDauMoi(o) { return String(o || '').split(';').slice(0, 2).map(p => { const i = p.lastIndexOf(','); return i < 0 ? { t: p.trim(), s: '' } : { t: p.slice(0, i).trim(), s: chuanSdt(p.slice(i + 1)) }; }).filter(p => p.t); }
 const nhaThau = () => lienKet().filter(l => l.vai === 'nt');
 
 /** Trả về bên đang gọi. Khóa của bên quản lý bắt đầu bằng chữ thường bất kỳ, khóa cư dân bắt đầu bằng "p". */
@@ -111,7 +114,7 @@ function ai(khoa) {
 }
 const daGiao = k => !!k.giao && !k.tu_kt && ['moi', 'kt', 'tc', 'tuchoi'].indexOf(k.st) < 0;
 function thay(a, k) {
-  return a.vai === 'cs' || a.vai === 'cd' && k.tk === a.tk || a.vai === 'nt' && k.nt === a.nt && daGiao(k) || a.vai === 'kt' && ['kt', 'chuyen', 'vuong'].indexOf(k.st) >= 0;
+  return a.vai === 'cs' || a.vai === 'cd' && k.tk === a.tk || a.vai === 'nt' && k.nt === a.nt && daGiao(k) || a.vai === 'kt' && (['kt', 'chuyen', 'vuong'].indexOf(k.st) >= 0 || k.st === 'chot' && k.hen.d <= homNay());
 }
 /** Phần dữ liệu của phiếu mà bên này được xem. */
 function phan(a, k, ds) {
@@ -122,11 +125,12 @@ function phan(a, k, ds) {
   if (a.vai === 'kt') { delete o.ten; delete o.sdt; o.log = k.log.filter(l => l[1] !== 'Cư dân' || !/[0-9]{8}/.test(l[2])); }
   if (a.vai === 'cd') {
     o.log = k.log.filter(l => !l[3]);
-    ['note', 'gap', 'cham', 'vt', 'giao'].forEach(x => delete o[x]);
+    ['note', 'gap', 'cham', 'vt', 'giao', 'mang', 'kh', 'quay', 'nhac', 'goilai', 'ho'].forEach(x => delete o[x]);
     if (['moi', 'kt', 'tc', 'tuchoi', 'vuong'].indexOf(k.st) >= 0) delete o.kt;
     if (k.st === 'vuong') delete o.doi;
   }
-  if (a.vai === 'nt') delete o.vt;
+  if (a.vai !== 'cs' && a.vai !== 'cd' && k.dg) o.dg = { s: k.dg.s, c: k.dg.c };   // lời góp ý chỉ CSKH đọc
+  if (a.vai === 'nt') { delete o.vt; delete o.goilai; }
   return o;
 }
 
@@ -147,7 +151,7 @@ function gui(f, khoa) {
   if (!coCan(toa, can)) throw new Error('Tòa ' + toa + ' không có căn này. Nhập tầng và số căn, ví dụ 0705 hoặc 12A05.');
   const sdt = chuanSdt(f.sdt);
   if (!sdt && !(cs && !f.sdt)) throw new Error('Số Zalo chưa đúng, cần 10 số.');
-  const loi = (Array.isArray(f.ds) ? f.ds : []).slice(0, 10).map(l => ({ hm: Number(l.hm), nd: chu(l.nd, 600), anh: l.anh }));
+  const loi = (Array.isArray(f.ds) ? f.ds : []).slice(0, 10).map(l => ({ hm: Number(l.hm), nd: chu(l.nd, 600), anh: l.anh, khan: !!l.khan && Number(l.hm) < 2 }));
   if (!loi.length || loi.some(l => !HM[l.hm] || l.nd.length < 5)) throw new Error('Mỗi lỗi cần chọn loại hư hỏng và mô tả ngắn.');
   if (!cs) { xacMinhThe(toa, can, f.the); if (loi.some(l => !l.anh)) throw new Error('Mỗi lỗi cần một ảnh chỗ hỏng.'); }
   const blob = loi.map(l => l.anh ? giaiAnh(l.anh) : null);
@@ -158,6 +162,7 @@ function gui(f, khoa) {
     loi.forEach((l, i) => {
       const k = { ma: 'BH-' + cn + '-' + ('00' + soMoi()).slice(-3), can: cn, ten: chu(f.ten, 80) || 'Không ghi tên', sdt: sdt, hm: l.hm, nd: l.nd,
         ranh: RANH.indexOf(f.ranh) >= 0 ? f.ranh : 'Chưa rõ', truoc: '', sau: '', st: 'moi', tu: bay, nhan: bay, lan: 0, nt: Math.min(NT_MAC_DINH[l.hm], nhaThau().length - 1), cham: 0, tin: 0, tk: tk, v: 0, log: [] };
+      if (l.khan) k.gap = l.hm ? 'chập điện, tia lửa hoặc mùi khét' : 'nước đang chảy, tràn';
       if (blob[i]) k.truoc = luuAnh(blob[i], k.ma + '-truoc');
       ghi(k, cs ? 'CSKH' : 'Cư dân', cs ? 'Nhập hộ từ phiếu giấy' : 'Gửi yêu cầu kèm ảnh');
       ds.push(k); luu(k, ds); ma.push(k.ma);
@@ -207,7 +212,8 @@ function goi(a, ds) {
   const o = { vai: a.vai, nt: nhaThau().map(n => n.ten), toa: dsToa(), hotline: String(cauHinh()['Hotline'] || ''), trang: cauHinh()['Link trang'],
     ds: ds.filter(k => thay(a, k) && (XONG.indexOf(k.st) < 0 || a.vai === 'cd' || a.vai === 'cs' || (k.ngayxong || k.tu) > han)).map(k => phan(a, k, ds)) };
   if (a.vai === 'cd' && !o.ds.length) throw new Error('Không tìm thấy phiếu của link này.');
-  if (a.vai === 'nt') { o.toi = a.nt; o.buoi = a.buoi; }
+  if (a.vai === 'nt') { o.toi = a.nt; o.buoi = a.buoi; o.dm = a.dm; }
+  if (a.vai === 'cs') o.dms = nhaThau().map(n => n.dm);
   return o;
 }
 
@@ -219,7 +225,7 @@ function lam(khoa, viec, ma, x, v) {
   const blob = x.anh ? giaiAnh(x.anh) : null;
   return khoaGhi(() => {
     const ds = docHet();
-    if (viec === 'buoi' || viec === 'dot') { H[viec](a, x, ds); return goi(ai(khoa), ds); }
+    if (['buoi', 'dot', 'nhanbuoi', 'daumoi'].indexOf(viec) >= 0) { H[viec](a, x, ds); return goi(ai(khoa), ds); }
     const k = ds.find(z => z.ma === ma);
     if (!k || !thay(a, k)) throw new Error('Phiếu này không còn ở bước của anh/chị. Bấm Tải lại.');
     if (v !== undefined && v !== null && Number(v) !== k.v) throw new Error('Phiếu vừa được người khác cập nhật. Đã tải lại, anh/chị xem rồi bấm lại.');
@@ -241,19 +247,43 @@ function chonBuoi(k, x, ds, ben) {
   k.hen = { d: x.d, g: x.g }; k.doi = '';
   ghi(k, ben, (ben === 'CSKH' ? 'Gọi điện, chọn hộ ' : 'Chọn ') + ngayHen(k.hen), 'chot');
 }
+/** Ghi một lượt hẹn đúng hay trễ để tính bảng điểm nhà thầu. */
+function chamHen(k) { if (k.hen) k.kh = (k.kh || []).concat([[Date.now(), k.nt, k.den && iso(k.den) <= k.hen.d || homNay() <= k.hen.d ? 1 : 0]]); }
+const gtTho = x => { const t = chu(x.t, 60), s = chuanSdt(x.s); if (!t) throw new Error('Ghi tên thợ sẽ đến.'); if (x.s && !s) throw new Error('Số điện thoại thợ chưa đúng, cần 10 số.'); return { t: t, s: s }; };
+const dangDen = ho => [['chot'], k => { if (k.hen.d !== homNay()) throw new Error('Chỉ bấm Đang đến vào đúng ngày hẹn.'); k.den = Date.now(); ghi(k, 'Nhà thầu', 'Thợ đang đến' + ho); }];
+const vangNha = ho => [['chot'], k => {
+  if (k.hen.d > homNay()) throw new Error('Chưa đến ngày hẹn.');
+  chamHen(k); ghi(k, 'Nhà thầu', 'Thợ đến nhưng cư dân vắng nhà' + ho, 'chuyen');
+  k.doi = 'Thợ đã đến nhưng anh/chị vắng nhà. Mời anh/chị chọn buổi khác.'; k.tin = 0;
+}];
+const baoXong = ho => [['chot'], (k, x, ds, blob) => {
+  const v = can1(x.v); if (!blob) throw new Error('Thêm ảnh sau khi sửa.');
+  chamHen(k); k.kq = v; k.sau = luuAnh(blob, k.ma + '-sau'); ghi(k, 'Nhà thầu', 'Báo xong' + ho + ': ' + v, 'xong'); k.ho = ho ? 1 : 0;
+}];
+const HO = ' (kỹ thuật tòa nhà bấm hộ)';
 function chuaDat(k, v, moLai) {
+  k.quay = 1;
   k.sau = ''; k.loi = v; k.doi = ''; k.lan = moLai ? Math.max(1, k.lan) : k.lan + 1;
   ghi(k, 'Cư dân', (moLai ? 'Mở lại phiếu: ' : 'Chưa đạt: ') + v, k.tu_kt ? 'moi' : k.lan > 1 && !moLai ? 'vuong' : 'chuyen');
   k.tin = 1; k.tu_kt = 0;
 }
 const baoXongTin = (k, ben) => { if (!k.bt) { k.bt = 1; k.tu = Date.now(); ghi(k, ben, 'Gửi cư dân tin báo đã sửa xong'); } };
 
+const BAC = ['Nhắn nhắc đầu mối nhà thầu', 'Báo Trưởng BQL gọi chỉ huy trưởng', 'Chuyển làm văn bản gửi nhà thầu và CĐT', 'Đề nghị CĐT thuê đơn vị khác'];
 const VIEC = {
   cd: {
     chonbuoi: [['chuyen'], (k, x, ds) => chonBuoi(k, x, ds, 'Cư dân')],
-    huy: [['chot'], k => ghi(k, 'Cư dân', 'Xin đổi buổi', 'chuyen')],
+    huy: [['chot'], k => { if (k.hen.d < homNay()) chamHen(k); ghi(k, 'Cư dân', 'Xin đổi buổi', 'chuyen'); }],
     doi: [['chuyen'], (k, x) => { k.doi = can1(x.v); ghi(k, 'Cư dân', 'Không buổi nào phù hợp: ' + k.doi, 'goi'); }],
-    dat: [['xong'], k => ghi(k, 'Cư dân', 'Xác nhận đạt, đóng phiếu', 'dong')],
+    dat: [['xong'], (k, x) => {
+      const s = Number(x.s || 0);
+      if (s) {
+        if ([1, 2, 3, 4, 5].indexOf(s) < 0) throw new Error('Chọn từ 1 đến 5 sao.');
+        k.dg = { s: s, c: (Array.isArray(x.c) ? x.c : []).map(Number).filter((c, i, m) => c >= 0 && c < KHEN && c % 1 === 0 && m.indexOf(c) === i), g: chu(x.g, 400) };
+        if (s < 3) k.goilai = 1;
+      }
+      ghi(k, 'Cư dân', 'Xác nhận đạt' + (s ? ', chấm ' + s + ' sao' : ''), 'dong');
+    }],
     chua: [['xong'], (k, x) => chuaDat(k, can1(x.v))],
     molai: [['im'], k => chuaDat(k, 'Vẫn còn lỗi', true)]
   },
@@ -269,7 +299,8 @@ const VIEC = {
     lamlai: [['vuong'], (k, x) => { k.nt = trongDs(Number(x.nt), nhaThau().map(n => n.nt)); k.giao = 1; k.lui = 0; k.tin = 0; k.doi = 'BQLTN đã có hướng xử lý, mời anh/chị chọn buổi.'; ghi(k, 'CSKH', 'Đã có hướng xử lý, giao ' + nhaThau()[k.nt].ten, 'chuyen'); }],
     datho: [['xong'], k => ghi(k, 'CSKH', 'Ghi nhận cư dân báo đạt qua điện thoại', 'dong')],
     guitin: [['chuyen', 'xong', 'kt', 'chot'], k => { if (k.st === 'xong') return baoXongTin(k, 'CSKH'); if (k.st === 'chuyen') k.tin = 1; ghi(k, 'CSKH', k.st === 'kt' ? 'Báo cư dân lịch kiểm tra' : 'Gửi cư dân tin kèm link'); }],
-    nhac: [['goi', 'chot', 'vattu', 'nguyennhan'], k => ghi(k, 'CSKH', 'Nhắc nhà thầu', '', 1)],
+    nhac: [['goi', 'chot', 'vattu', 'nguyennhan'], (k, x) => { const b = [1, 2, 3, 4].indexOf(Number(x.b)) < 0 ? 1 : Number(x.b); ghi(k, 'CSKH', BAC[b - 1], '', 1); k.nhac = { b: b, t: Date.now() }; }],
+    dagoi: [['dong'], k => { k.goilai = 0; ghi(k, 'CSKH', 'Đã gọi lại cư dân chấm dưới 3 sao', '', 1); }],
     lienhe: [null, (k, x, ds) => {
       const sdt = chuanSdt(x.sdt); if (!sdt) throw new Error('Số Zalo chưa đúng, cần 10 số.');
       const ten = chu(x.ten, 80), cung = ds.filter(z => z.tk === k.tk);
@@ -277,17 +308,30 @@ const VIEC = {
     }]
   },
   kt: {
+    vang: vangNha(HO), baoxong: baoXong(HO),
     kq: [['kt'], (k, x, ds, blob) => {
       const v = can1(x.v), o = trongDs(x.o, ['nt', 'tu', 'chung', 'khong']);
       if (o === 'tu' && !blob) throw new Error('Thêm ảnh sau khi sửa.');
       k.kt = v; k.tin = 0; k.doi = ''; k.sau = '';
-      if (o === 'nt') { k.nt = trongDs(Number(x.nt), nhaThau().map(n => n.nt)); k.giao = 1; ghi(k, 'Kỹ thuật', 'Đã kiểm tra: ' + v + ' Chuyển ' + nhaThau()[k.nt].ten, 'chuyen'); }
+      if (o === 'nt') { k.nt = trongDs(Number(x.nt), nhaThau().map(n => n.nt)); k.giao = 1; k.mang = chu(x.mang, 300); ghi(k, 'Kỹ thuật', 'Đã kiểm tra: ' + v + ' Chuyển ' + nhaThau()[k.nt].ten, 'chuyen'); }
       if (o === 'tu') { k.tu_kt = 1; k.kq = v; k.vt = chu(x.vt, 300); k.sau = luuAnh(blob, k.ma + '-sau'); ghi(k, 'Kỹ thuật', 'Đã tự sửa xong: ' + v, 'xong'); }
       if (o === 'chung') { k.doi = v; ghi(k, 'Kỹ thuật', 'Đề nghị kiểm tra chung: ' + v, 'vuong', 1); }
       if (o === 'khong') ghi(k, 'Kỹ thuật', 'Đề nghị không bảo hành: ' + v, 'tc', 1);
     }]
   },
   nt: {
+    daumoi: (a, x) => {
+      const p = (Array.isArray(x.p) ? x.p : []).slice(0, 2).map(q => ({ t: chu(q && q.t, 60).replace(/[;,]/g, ' '), s: chuanSdt(q && q.s) }));
+      if (!p[0] || p.some((q, i) => (i === 0 || q.t) && (!q.t || !q.s)) || p[1] && x.p[1].s && !p[1].t) throw new Error('Mỗi người cần tên và số điện thoại 10 số.');
+      const s = sheet(SH.LK); s.getRange(1, 6).setValue('Người liên hệ (đầu mối; chỉ huy trưởng)');
+      s.getRange(a.dong, 6).setValue(txt(p.filter(q => q.t).map(q => q.t + ', ' + q.s).join('; '))); CacheService.getScriptCache().remove('lienket');
+    },
+    nhanbuoi: (a, x, ds) => {
+      const tho = gtTho(x), l = ds.filter(k => k.nt === a.nt && k.st === 'chot' && k.hen.d === x.d && k.hen.g === x.g);
+      if (!l.length) throw new Error('Buổi này không còn căn nào. Bấm Tải lại.');
+      l.forEach(k => { k.tho = tho; ghi(k, 'Nhà thầu', 'Nhận việc, thợ đến: ' + tho.t); luu(k, ds); });
+    },
+    den: dangDen(''), vang: vangNha(''),
     buoi: (a, x) => {
       const b = (Array.isArray(x.b) ? x.b : []).filter(z => /^[0-6]-[0-2]$/.test(z)).slice(0, 21);
       sheet(SH.LK).getRange(a.dong, 5).setValue(txt(b.join(' ') || '-')); CacheService.getScriptCache().remove('lienket');
@@ -296,11 +340,12 @@ const VIEC = {
     bao: [['chot', 'vattu', 'nguyennhan'], (k, x) => {
       const v = can1(x.v), st = trongDs(x.st, Object.keys(MAX_BAO)), d = ngayTu(x.d, iso(Date.now() + NGAY));
       if (d > iso(Date.now() + MAX_BAO[st] * NGAY)) throw new Error('Tối đa ' + MAX_BAO[st] + ' ngày.');
-      k.lui = (k.lui || 0) + 1; k.bao = { d: d, nd: v }; k.doi = v; k.sau = '';
+      if (k.st === 'chot') chamHen(k);
+      k.quay = 1; k.lui = (k.lui || 0) + 1; k.bao = { d: d, nd: v }; k.doi = v; k.sau = '';
       ghi(k, 'Nhà thầu', TEN_TT[st] + ': ' + v + ' Báo lại ' + dm(d), k.lui > 1 ? 'vuong' : st);
     }],
     tiep: [['vattu', 'nguyennhan'], k => { ghi(k, 'Nhà thầu', k.st === 'vattu' ? 'Đã có vật tư, mời chọn buổi' : 'Đã rõ nguyên nhân, mời chọn buổi', 'chuyen'); k.doi = 'Nhà thầu đã sẵn sàng sửa tiếp.'; k.tin = 0; }],
-    baoxong: [['chot'], (k, x, ds, blob) => { const v = can1(x.v); if (!blob) throw new Error('Thêm ảnh sau khi sửa.'); k.kq = v; k.sau = luuAnh(blob, k.ma + '-sau'); ghi(k, 'Nhà thầu', 'Báo xong: ' + v, 'xong'); }],
+    baoxong: baoXong(''),
     guitin: [['xong'], k => baoXongTin(k, 'Nhà thầu')]
   }
 };
@@ -313,7 +358,7 @@ function buoiTrong(k, ds) {
     CA.forEach((g, c) => {
       if (o.length >= 4 || n.buoi.indexOf(thu + '-' + c) < 0) return;
       const cn = {}; ds.forEach(z => { if (z.nt === k.nt && z.st === 'chot' && z.hen && z.hen.d === d && z.hen.g === g) cn[z.can] = 1; });
-      if (cn[k.can] || Object.keys(cn).length < TOI_DA) o.push({ d: d, g: g });
+      if (cn[k.can] || Object.keys(cn).length < TOI_DA) o.push({ d: d, g: g, co: Object.keys(cn).length });
     });
   }
   return o;
@@ -321,7 +366,7 @@ function buoiTrong(k, ds) {
 
 function ghi(k, ben, viec, st, nb) {
   const t = Date.now(); k.log.push([t, ben, viec, nb ? 1 : 0]);
-  if (st) { k.st = st; k.tu = t; if (st === 'xong') k.bt = 0; if (st === 'chuyen' || st === 'moi') k.hen = null; k.ngayxong = st === 'dong' || st === 'im' || st === 'tuchoi' ? t : 0; }
+  if (st) { k.st = st; k.tu = t; if (st === 'xong') k.bt = 0; k.nhac = null; if (st === 'chuyen' || st === 'moi') { k.hen = null; k.tho = null; k.den = 0; k.ho = 0; } k.ngayxong = st === 'dong' || st === 'im' || st === 'tuchoi' ? t : 0; }
   if (ben === 'CSKH') k.cham = (k.cham || 0) + 1;
   k.moi = (k.moi || []).concat([[t, ben, viec]]);
 }
@@ -342,7 +387,7 @@ function luu(k, ds, chiNeuDoi) {
   const dong = k.dong || s.getLastRow() + 1, ban = Object.assign({}, k); delete ban.dong;
   const ngayLan = {}; ds.filter(z => z.can === k.can).forEach(z => { ngayLan[iso(z.nhan)] = 1; });
   const hang = [k.ma, k.can, 'Lần ' + (Object.keys(ngayLan).sort().indexOf(iso(k.nhan)) + 1), ngay(k.nhan), k.nd, k.hen ? ngayHen(k.hen) : k.lich || '', k.st === 'moi' && k.log.length < 2 ? '' : TEN_TT[k.st],
-    k.ngayxong ? ngay(k.ngayxong) : '', canhBao(k), k.kt || k.note || '', AI_GIU[k.st] || '', HM[k.hm], k.giao && nhaThau()[k.nt] ? nhaThau()[k.nt].ten : '', k.ten, k.sdt, k.vt || ''].map(txt).concat(JSON.stringify(ban));
+    k.ngayxong ? ngay(k.ngayxong) : '', canhBao(k), k.kt || k.note || '', k.dg ? 'Cư dân chấm ' + k.dg.s + ' sao' : AI_GIU[k.st] || '', HM[k.hm], k.giao && nhaThau()[k.nt] ? nhaThau()[k.nt].ten : '', k.ten, k.sdt, k.vt || ''].map(txt).concat(JSON.stringify(ban));
   s.getRange(dong, 1, 1, COT.length).setValues([hang]); k.dong = dong;
   if (moi.length) { const nk = sheet(SH.NK); nk.getRange(nk.getLastRow() + 1, 1, moi.length, 4).setValues(moi.map(l => [ngayGio(l[0]), k.ma, l[1], l[2]].map(txt))); }
 }
